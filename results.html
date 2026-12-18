@@ -139,6 +139,19 @@
         color: #999;
         font-size: 11px;
     }
+    .retention-bar {
+        margin: 0.5ex 3ex 1ex;
+        padding: 0.4em 1em;
+        font-size: 12px;
+        font-family: monospace;
+        background-color: #f2f2f2;
+        border-left: 4px solid #90a4ae;
+        color: #333;
+        box-shadow: 1px 1px 2px lightgrey;
+    }
+    .retention-expiring { background-color: #fff8e1; border-left-color: #f9a825; color: #5d4e00; }
+    .retention-expired { background-color: #fff3e0; border-left-color: darkorange; color: #bf360c; }
+    .retention-removed { background-color: #f5f5f5; border-left-color: #9e9e9e; color: #555; }
     /* Shared toggle slider base — variants below override color and font-size */
     .toggle {
         position: relative;
@@ -415,6 +428,7 @@
     <span id="download-junit-separator" hidden>|</span>
     <a id="download-junit" download hidden>Download JUnit</a>
   </header>
+  <div id="artifacts-retention" class="retention-bar" hidden></div>
 
   <script>// Early redirect to next.html if preference is set and file exists
   (async () => {
@@ -1413,6 +1427,63 @@ function setupViewControls (rerender) {
     };
 }
 
+function parseUtcTimestamp (value) {
+    const str = typeof value === 'string' ? value.trim() : '';
+    if (!str) { return null }
+    const date = new Date(/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(str) ? str : `${str}Z`);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatRelativeExpiration (diffMs) {
+    if (diffMs < 3600000) { return 'in <1 hour' }
+    const hours = Math.round(diffMs / 3600000);
+    if (hours < 24) { return `in ${hours} ${hours === 1 ? 'hour' : 'hours'}` }
+    const days = Math.round(diffMs / 86400000);
+    return `in ${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
+function renderArtifactsRetention (apiRequest) {
+    const el = document.getElementById('artifacts-retention');
+    if (!el) { return }
+
+    el.hidden = true;
+    el.className = 'retention-bar';
+    el.textContent = '';
+    el.removeAttribute('title');
+
+    const removedAt = parseUtcTimestamp(apiRequest?.artifacts_removed_at);
+    const expireAt = parseUtcTimestamp(apiRequest?.artifacts_expire_at);
+    if (!removedAt && !expireAt) { return }
+
+    const fmtDate = d => `${d.toISOString().slice(0, 10)} UTC`;
+    const fmtTime = d => `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    const rawRetention = apiRequest?.settings?.artifacts?.retention;
+    const retention = typeof rawRetention === 'string' ? rawRetention.trim() : '';
+    const suffix = retention ? ` · Retention: ${retention}` : '';
+
+    let text;
+    if (removedAt) {
+        el.className = 'retention-bar retention-removed';
+        text = `Artifacts removed: ${fmtDate(removedAt)}`;
+        el.title = expireAt
+            ? `Removed at ${fmtTime(removedAt)} (expired at ${fmtTime(expireAt)})`
+            : `Removed at ${fmtTime(removedAt)}`;
+    } else {
+        const diffMs = expireAt.getTime() - Date.now();
+        if (diffMs <= 0) {
+            el.className = 'retention-bar retention-expired';
+            text = `Artifacts expired: ${fmtDate(expireAt)} (pending removal)`;
+        } else {
+            if (diffMs <= 7 * 86400000) { el.className = 'retention-bar retention-expiring' }
+            text = `Artifacts expire: ${fmtDate(expireAt)} (${formatRelativeExpiration(diffMs)})`;
+        }
+        el.title = `Expiration date: ${fmtTime(expireAt)}`;
+    }
+
+    el.textContent = text + suffix;
+    el.hidden = false;
+}
+
 function reloadPage () {
     // reload page only if a user scrolled to the bottom
     if ((window.innerHeight + window.scrollY) >= document.body.offsetHeight) {
@@ -1435,6 +1506,8 @@ async function main () {
         apiRequestUrl = apiUrl + `/${requestId}`;
         apiRequest = await fetchJSON(apiRequestUrl);
     }
+    renderArtifactsRetention(apiRequest);
+
     const resultsXmlLink = baseUrl + '/results.xml';
     document.getElementById('results-xml-src').setAttribute('href', resultsXmlLink);
     document.getElementById('results-xml-src').textContent = resultsXmlLink;
